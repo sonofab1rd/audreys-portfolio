@@ -59,6 +59,40 @@ jobs:
             --task-definition "$ECS_TASK_DEFINITION" \
             --query taskDefinition > task-definition.json
 
+      - name: Validate deployment configuration
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          ECR_REPOSITORY: ${{ vars.FRONTEND_ECR_REPOSITORY }}
+          ECS_CLUSTER: ${{ vars.FRONTEND_ECS_CLUSTER }}
+          ECS_SERVICE: ${{ vars.FRONTEND_ECS_SERVICE }}
+          ECS_TASK_DEFINITION: ${{ vars.FRONTEND_ECS_TASK_DEFINITION }}
+          CONTAINER_NAME: ${{ vars.FRONTEND_CONTAINER_NAME }}
+          STRAPI_URL: ${{ vars.STRAPI_URL }}
+          STRAPI_TOKEN_VALUE_FROM_ARN: ${{ vars.STRAPI_TOKEN_VALUE_FROM_ARN }}
+        run: |
+          missing=()
+
+          for var in \
+            AWS_REGION \
+            ECR_REPOSITORY \
+            ECS_CLUSTER \
+            ECS_SERVICE \
+            ECS_TASK_DEFINITION \
+            CONTAINER_NAME \
+            STRAPI_URL \
+            STRAPI_TOKEN_VALUE_FROM_ARN
+          do
+            if [ -z "${!var}" ]; then
+              missing+=("$var")
+            fi
+          done
+
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "Missing required deployment configuration: ${missing[*]}" >&2
+            echo "Set the corresponding repository/environment variables before running this workflow." >&2
+            exit 1
+          fi
+
       - name: Register new ECS task definition revision
         id: register-task-def
         env:
