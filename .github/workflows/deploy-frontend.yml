@@ -1,0 +1,120 @@
+name: Deploy frontend
+
+on:
+  push:
+    branches:
+      - main
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ECR_REPOSITORY: ${{ vars.FRONTEND_ECR_REPOSITORY }}
+  ECS_CLUSTER: ${{ vars.FRONTEND_ECS_CLUSTER }}
+  ECS_SERVICE: ${{ vars.FRONTEND_ECS_SERVICE }}
+  ECS_TASK_DEFINITION: ${{ vars.FRONTEND_ECS_TASK_DEFINITION }}
+  CONTAINER_NAME: ${{ vars.FRONTEND_CONTAINER_NAME }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, tag, and push image
+        id: build-image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" .
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Download current task definition
+        run: |
+          aws ecs describe-task-definition \
+            --task-definition "$ECS_TASK_DEFINITION" \
+            --query taskDefinition > task-definition.json
+
+      - name: Register new ECS task definition revision
+        id: register-task-def
+        env:
+          IMAGE_URI: ${{ steps.build-image.outputs.image }}
+          STRAPI_URL: ${{ vars.STRAPI_URL }}
+          STRAPI_TOKEN: ${{ secrets.STRAPI_TOKEN }}
+        run: |
+          jq \
+            --arg image "$IMAGE_URI" \
+            --arg container "$CONTAINER_NAME" \
+            --arg strapiUrl "$STRAPI_URL" \
+            --arg strapiToken "$STRAPI_TOKEN" '
+            {
+              family,
+              taskRoleArn,
+              executionRoleArn,
+              networkMode,
+              containerDefinitions: (.containerDefinitions | map(
+                if .name == $container then
+                  .image = $image
+                  | .environment = (
+                      (.environment // [])
+                      | map(select(.name != "STRAPI_URL" and .name != "STRAPI_TOKEN"))
+                      + [
+                        { name: "STRAPI_URL", value: $strapiUrl },
+                        { name: "STRAPI_TOKEN", value: $strapiToken }
+                      ]
+                    )
+                else .
+                end
+              )),
+              volumes,
+              placementConstraints,
+              requiresCompatibilities,
+              cpu,
+              memory,
+              runtimePlatform
+            }
+          ' task-definition.json > task-definition-register.json
+
+          TASK_DEFINITION_ARN=$(aws ecs register-task-definition \
+            --cli-input-json file://task-definition-register.json \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+
+          echo "task-definition-arn=$TASK_DEFINITION_ARN" >> "$GITHUB_OUTPUT"
+
+      - name: Update ECS service
+        run: |
+          aws ecs update-service \
+            --cluster "$ECS_CLUSTER" \
+            --service "$ECS_SERVICE" \
+            --task-definition "${{ steps.register-task-def.outputs.task-definition-arn }}"
+
+      - name: Wait for service stability
+        run: |
+          aws ecs wait services-stable \
+            --cluster "$ECS_CLUSTER" \
+            --services "$ECS_SERVICE"
