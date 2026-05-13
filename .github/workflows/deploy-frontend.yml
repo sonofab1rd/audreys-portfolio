@@ -64,13 +64,13 @@ jobs:
         env:
           IMAGE_URI: ${{ steps.build-image.outputs.image }}
           STRAPI_URL: ${{ vars.STRAPI_URL }}
-          STRAPI_TOKEN: ${{ secrets.STRAPI_TOKEN }}
+          STRAPI_TOKEN_VALUE_FROM_ARN: ${{ vars.STRAPI_TOKEN_VALUE_FROM_ARN }}
         run: |
           jq \
             --arg image "$IMAGE_URI" \
             --arg container "$CONTAINER_NAME" \
             --arg strapiUrl "$STRAPI_URL" \
-            --arg strapiToken "$STRAPI_TOKEN" '
+            --arg strapiTokenValueFrom "$STRAPI_TOKEN_VALUE_FROM_ARN" '
             {
               family,
               taskRoleArn,
@@ -83,8 +83,14 @@ jobs:
                       (.environment // [])
                       | map(select(.name != "STRAPI_URL" and .name != "STRAPI_TOKEN"))
                       + [
-                        { name: "STRAPI_URL", value: $strapiUrl },
-                        { name: "STRAPI_TOKEN", value: $strapiToken }
+                        { name: "STRAPI_URL", value: $strapiUrl }
+                      ]
+                    )
+                  | .secrets = (
+                      (.secrets // [])
+                      | map(select(.name != "STRAPI_TOKEN"))
+                      + [
+                        { name: "STRAPI_TOKEN", valueFrom: $strapiTokenValueFrom }
                       ]
                     )
                 else .
