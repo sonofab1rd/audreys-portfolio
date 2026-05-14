@@ -1,75 +1,87 @@
-# Nuxt Minimal Starter
+# adierkens-ui
 
-Look at the [Nuxt documentation](https://nuxt.com/docs/getting-started/introduction) to learn more.
+Nuxt 4 frontend for `www.adierkens.com`.
 
-## Setup
+## Local development
 
-Make sure to install dependencies:
+Install dependencies and start the app:
 
 ```bash
-# npm
 npm install
-
-# pnpm
-pnpm install
-
-# yarn
-yarn install
-
-# bun
-bun install
-```
-
-## Development Server
-
-Start the development server on `http://localhost:3000`:
-
-```bash
-# npm
 npm run dev
-
-# pnpm
-pnpm dev
-
-# yarn
-yarn dev
-
-# bun
-bun run dev
 ```
 
-## Production
-
-Build the application for production:
+Build or run the production server locally:
 
 ```bash
-# npm
 npm run build
-
-# pnpm
-pnpm build
-
-# yarn
-yarn build
-
-# bun
-bun run build
+npm run start
 ```
 
-Locally preview production build:
+Health endpoint:
 
 ```bash
-# npm
-npm run preview
-
-# pnpm
-pnpm preview
-
-# yarn
-yarn preview
-
-# bun
-bun run preview
+curl http://localhost:3000/api/health
 ```
 
-Check out the [deployment documentation](https://nuxt.com/docs/getting-started/deployment) for more information.
+## Production deployment
+
+The frontend runs on AWS ECS Fargate behind the shared `adierkens-prod` Application Load Balancer.
+
+### AWS resources
+
+- **ECR repository:** `adierkens-ui-frontend`
+- **ECS cluster:** `adierkens-prod`
+- **ECS service:** `adierkens-ui-frontend`
+- **Task definition family:** `adierkens-ui-frontend`
+- **Public hostname:** `https://www.adierkens.com`
+
+### Required runtime configuration
+
+The ECS task expects these runtime values:
+
+- `NODE_ENV=production`
+- `HOST=0.0.0.0`
+- `PORT=3000`
+- `STRAPI_URL=https://api.adierkens.com`
+- `STRAPI_TOKEN` from AWS Secrets Manager
+
+### GitHub Actions deployment flow
+
+`.github/workflows/deploy-frontend.yml` runs on pushes to `main` and:
+
+1. installs dependencies
+2. builds the Nuxt app
+3. builds and pushes the Docker image to ECR
+4. registers a new ECS task definition revision
+5. updates the ECS service
+
+The workflow uses GitHub OIDC with the `AWS_ROLE_TO_ASSUME` secret instead of long-lived AWS keys.
+
+Repository variables used by the workflow:
+
+- `AWS_REGION`
+- `FRONTEND_ECR_REPOSITORY`
+- `FRONTEND_ECS_CLUSTER`
+- `FRONTEND_ECS_SERVICE`
+- `FRONTEND_ECS_TASK_DEFINITION`
+- `FRONTEND_CONTAINER_NAME`
+- `STRAPI_URL`
+- `STRAPI_TOKEN_VALUE_FROM_ARN`
+
+### Rollback
+
+To roll back the frontend:
+
+1. find the last known-good ECS task definition revision
+2. update the `adierkens-ui-frontend` service to that revision
+
+Example:
+
+```bash
+aws ecs update-service \
+  --region us-east-1 \
+  --cluster adierkens-prod \
+  --service adierkens-ui-frontend \
+  --task-definition adierkens-ui-frontend:<revision>
+```
