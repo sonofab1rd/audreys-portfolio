@@ -85,7 +85,14 @@ This is the best fit because it:
 - Leaves unnecessary AWS resources and local clutter behind
 - Increases the chance of future confusion
 
-## Target Architecture
+> **Historical document:** this design captures an **intermediate AWS ECS/RDS production state** and
+> Aurora rollback path from before the later full AWS decommission of `adierkens-ui` and
+> `adierkens-strapi`. It documents a temporary stage in the project's evolution — specifically,
+> the decision to abandon Aurora while still on AWS ECS — and does not reflect the current
+> deployment state. The architecture described below (AWS ECS, RDS, Aurora attempts) was already
+> retired when the entire AWS deployment was subsequently removed.
+
+## Historical Target Architecture
 
 The target state is the original production architecture:
 
